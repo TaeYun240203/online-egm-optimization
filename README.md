@@ -57,9 +57,9 @@ flowchart LR
 * **Environment**: Single RTX 5080 16 GB WDDM GPU (Windows/WSL2), 100k-step multi-phase training (Phase A → B → C → D), heavy lossless multi-view FFV1/image decoding.
 * **Initial Bottleneck**: Tight 16 GB WDDM VRAM cap + CPU DataLoader/FFV1 decoding contention + disk I/O wall (`19.83 s/step` Phase A / `17.62 s/step` Phase B → **~510 hours / ~21 days** projected for 100k steps; even after early Wave 1.5–2.2 fixes at `~4.1–4.3 s/step`, 100k steps still took **~110 hours / ~4.6 days**).
 * **Model Setup**:
-  - **Orchestrator**: Antigravity (Gemini frontier reasoning)
-  - **Implementation Worker**: Local Codex worker (`codex-worker`)
-  - **Stateless Goldfish Reviewers**: Gemini high-reasoning subagents (`egm-codebase-details`, `egm-design`, `egm-inventive-catalyst`)
+  - **Orchestrator**: `Gemini Neon (High)` (Antigravity)
+  - **Implementation Worker**: `GPT 6.2 Sol` via `codex-worker` (`--effort medium` for typical waves, `--effort high` for complex debugging/design, `--effort low` for routine checks)
+  - **Stateless Goldfish Reviewers** (`egm-codebase-details`, `egm-design`, `egm-inventive-catalyst`): `Gemini Hydrogen (High)` during the live 100k run *(subsequently A/B benchmarked and standardized on `Gemini Helium (XHigh)`)*
 
 | Stage / Metric (RTX 5080 16 GB WDDM) | Initial Baseline | Mid-Wave (Wave 1.5–2.2) | Final (Wave 3–4 Online Caching) | Speedup |
 |---|---:|---:|---:|---:|
@@ -82,8 +82,13 @@ flowchart LR
 * **Environment**: AMD BC-250 (`gfx1013` RDNA2, 40 CU @ 1000 MHz / 700 mV, **16 GB unified GDDR6**, PCIe 2.0 x2 NVMe `797.5 MB/s`), serving `Qwen4-35B-A3B-Heretic-SMX3_XL` (`28.8 GB` GGUF: 30 DeltaNet + 10 Full Attention + 20B N-gram PLE).
 * **Hard Constraints**: `GTT ≤ 12.25 GiB`, `MemAvailable ≥ 1.25 GiB`, `VRAM ≤ 0.48 GiB`, and **100% token & logprob parity** against v1.
 * **Model Setup**:
-  - **Phase 1 (Architecture Design & v1 Baseline)**: Antigravity (Gemini frontier reasoning) orchestrator + stateless Gemini Goldfish reviewers (`egm-design`, `egm-codebase-details`, `egm-implementation-readiness`, `egm-zoom-out` — 4/4 CLEAN) + local worker implementation.
-  - **Phase 2 (24-Wave Vulkan Shader & Engine Optimization, ~50 hours)**: Claude Code orchestrator & implementation + stateless Goldfish code/design/live-log audit subagents per wave.
+  - **Phase 1 (Architecture Design & v1 Baseline)**:
+    - **Orchestrator**: `Gemini Neon (High)` (Antigravity)
+    - **Implementation Worker**: `GPT 6.2 Sol` (`codex-worker`, `--effort medium` / `high`)
+    - **Stateless Goldfish Reviewers**: `Gemini Helium (XHigh)` (`egm-design`, `egm-codebase-details`, `egm-implementation-readiness`, `egm-zoom-out` — 4/4 CLEAN)
+  - **Phase 2 (24-Wave Vulkan Shader & Engine Optimization, ~50 hours)**:
+    - **Orchestrator & Implementation**: `Claude Opus 5.6` (Claude Code)
+    - **Stateless Goldfish Reviewers**: `Claude Opus 5.6` stateless subagents (`egm-codebase-details`, `egm-design`, `egm-inventive-catalyst`) for every pre-deploy and live-log audit
 * **How Online EGM Was Applied**:
   - Iterated across **24 waves (~50 hours)** on a `llama.cpp` fork (`+14,841 / -1,663` lines across 117 files, including **43 custom/modified Vulkan GLSL shaders**).
   - Every promoted release passed **pre-deployment Goldfish code + design audits → 5-gate verification (`parity`, `perf`, `ctx-stress`, `quality42`, `reuse`) → atomic release symlink swap (`releases/current`) → live-log Goldfish re-audit**.

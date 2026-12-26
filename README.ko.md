@@ -56,9 +56,9 @@ flowchart LR
 * **환경**: 단일 RTX 5080 16 GB WDDM GPU (Windows/WSL2), 100k-step 다단계(Phase A→B→C→D) 학습, 대용량 무손실 멀티뷰 FFV1/이미지 디코딩.
 * **초기 병목**: 16 GB WDDM VRAM 상한 + CPU DataLoader/FFV1 디코딩 경합 + 디스크 I/O 병목 (초기 Phase A `19.83 s/step` / Phase B `17.62 s/step` → 100k 기준 **약 510시간 / ~21일** 소요 예상; 1차 최적화 Wave 1.5–2.2의 `~4.1–4.3 s/step`에서도 **약 110시간 / ~4.6일** 소요).
 * **모델 구성**:
-  - **오케스트레이터 (Orchestrator)**: Antigravity (Gemini 프론티어 추론 모델)
-  - **구현 워커 (Worker)**: 로컬 Codex 워커 (`codex-worker`)
-  - **무상태 금붕어 감사 (Goldfish Reviewers)**: Gemini 고추론 서브에이전트 (`egm-codebase-details`, `egm-design`, `egm-inventive-catalyst`)
+  - **오케스트레이터 (Orchestrator)**: `Gemini Neon (High)` (Antigravity)
+  - **구현 워커 (Worker)**: `GPT 6.2 Sol` (`codex-worker` — 일반 웨이브 `--effort medium`, 고난도 디버깅/설계 `--effort high`, 단순 작업 `--effort low`)
+  - **무상태 금붕어 감사 (Goldfish Reviewers)**: `Gemini Hydrogen (High)` (`egm-codebase-details`, `egm-design`, `egm-inventive-catalyst`; *이후 오프라인 A/B 벤치마크를 거쳐 기본 금붕어 모델을 `Gemini Helium (XHigh)`로 표준화*)
 
 | 단계 / 지표 (RTX 5080 16 GB WDDM) | 초기 기준선 | 중간 (Wave 1.5–2.2) | 최종 (Wave 3–4 온라인 캐싱) | 단축 배수 |
 |---|---:|---:|---:|---:|
@@ -81,8 +81,13 @@ flowchart LR
 * **환경**: AMD BC-250 (`gfx1013` RDNA2, 40 CU @ 1000 MHz / 700 mV, **16 GB 통합 GDDR6**, PCIe 2.0 x2 NVMe `797.5 MB/s`), `Qwen4-35B-A3B-Heretic-SMX3_XL` (`28.8 GB` GGUF: 30 DeltaNet + 10 Full Attn + 20B N-gram PLE).
 * **제약**: `GTT ≤ 12.25 GiB`, `MemAvailable ≥ 1.25 GiB`, `VRAM ≤ 0.48 GiB`, **출력 토큰·logprob v1과 100% 비트 동일성 유지**.
 * **모델 구성**:
-  - **Phase 1 (아키텍처 설계 & v1 기준선)**: Antigravity (Gemini 프론티어 추론 모델) 오케스트레이터 + 무상태 Gemini 금붕어 리뷰어 4종 (`egm-design`, `egm-codebase-details`, `egm-implementation-readiness`, `egm-zoom-out` — 4/4 CLEAN) + 로컬 워커 구현.
-  - **Phase 2 (24개 웨이브 Vulkan 셰이더·엔진 최적화, 약 50시간)**: Claude Code 오케스트레이터 & 구현 + 웨이브별 무상태 금붕어 코드/설계/실로그 감사 서브에이전트.
+  - **Phase 1 (아키텍처 설계 & v1 기준선)**:
+    - **오케스트레이터**: `Gemini Neon (High)` (Antigravity)
+    - **구현 워커**: `GPT 6.2 Sol` (`codex-worker`, `--effort medium` / `high`)
+    - **무상태 금붕어 감사**: `Gemini Helium (XHigh)` (`egm-design`, `egm-codebase-details`, `egm-implementation-readiness`, `egm-zoom-out` — 4/4 CLEAN)
+  - **Phase 2 (24개 웨이브 Vulkan 셰이더·엔진 최적화, 약 50시간)**:
+    - **오케스트레이터 & 구현**: `Claude Opus 5.6` (Claude Code)
+    - **무상태 금붕어 감사**: `Claude Opus 5.6` 무상태 서브에이전트 (`egm-codebase-details`, `egm-design`, `egm-inventive-catalyst`)로 매 웨이브 배포 전 감사 + 실로그 재감사 수행
 * **온라인 적용 방식**:
   - 약 50시간, **24개 웨이브**에 걸쳐 `llama.cpp` 포크(`+14,841 / -1,663줄`, 117개 파일, **Vulkan GLSL 셰이더 43개**)를 반복 최적화.
   - 매 웨이브마다 **배포 전 코드·설계 Goldfish 감사 → 게이트 5종(`parity`, `perf`, `ctx-stress`, `quality42`, `reuse`) → 원자적 릴리스 심볼릭 링크 스왑(`releases/current`) → 상용 실로그 재감사** 수행.
