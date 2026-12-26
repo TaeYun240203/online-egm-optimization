@@ -54,10 +54,22 @@ flowchart LR
 ## Battle-Tested Case Studies
 
 ### Case Study 1: RealityView4DGS — Zero-Downtime 100k-Step 4D Gaussian Splatting Training
-* **Environment**: Single 16 GB WDDM GPU (Windows/WSL2), 60+ hour unattended 100k-step multi-phase training (Phase A → B → C → D), heavy lossless multi-view image decoding.
-* **Initial Bottleneck**: Tight 16 GB WDDM VRAM cap + CPU DataLoader/image-decode contention + 9p/disk I/O wall (Stage 1 v2.1 Gate 2 baseline `2.165 s/step`, Phase A `6.84 GiB` / Phase B `7.37 GiB` VRAM).
+* **Environment**: Single RTX 5080 16 GB WDDM GPU (Windows/WSL2), 100k-step multi-phase training (Phase A → B → C → D), heavy lossless multi-view FFV1/image decoding.
+* **Initial Bottleneck**: Tight 16 GB WDDM VRAM cap + CPU DataLoader/FFV1 decoding contention + disk I/O wall (`19.83 s/step` Phase A / `17.62 s/step` Phase B → **~510 hours / ~21 days** projected for 100k steps; even after early Wave 1.5–2.2 fixes at `~4.1–4.3 s/step`, 100k steps still took **~110 hours / ~4.6 days**).
+* **Model Setup**:
+  - **Orchestrator**: Antigravity (Gemini frontier reasoning)
+  - **Implementation Worker**: Local Codex worker (`codex-worker`)
+  - **Stateless Goldfish Reviewers**: Gemini high-reasoning subagents (`egm-codebase-details`, `egm-design`, `egm-inventive-catalyst`)
+
+| Stage / Metric (RTX 5080 16 GB WDDM) | Initial Baseline | Mid-Wave (Wave 1.5–2.2) | Final (Wave 3–4 Online Caching) | Speedup |
+|---|---:|---:|---:|---:|
+| Pre-training dataset extraction | ~51 hours | — | **4h 37m** | **~11×** |
+| Phase B step time (DINOv3 unfrozen) | `17.62 s/step` | `4.26 s/step` | **`1.62 s/step`** (`t_wait = 0.8 ms`) | **10.9×** |
+| Phase C step time (steady-state) | `19.83 s/step` | `4.1–4.3 s/step` | **`1.40 s/step`** (`t_wait = 1.0 ms`) | **14.2×** |
+| Projected 100k-step wall-clock | **~510 h (~21 days)** | ~110 h (~4.6 days) | **~42–45 h (~1.8 days)** | **~11–12× (~19 days saved)** |
+
 * **How Online EGM Was Applied**:
-  - Developed and Goldfish-audited every wave locally while training kept running, validated every heavy phase in an isolated `/tmp` compiled GPU smoke test, backed up checkpoints (`<ckpt>.pre-waveN-stepXXXX.pt`), and hot-swapped right after checkpoint saves with **0 lost steps**.
+  - Developed and Goldfish-audited every wave locally while training kept running, validated every heavy phase in an isolated `/tmp` compiled GPU smoke test, backed up checkpoints (`<ckpt>.pre-waveN-stepXXXX.pt`), and hot-swapped right after checkpoint saves with **0 lost steps** and **0 post-warmup recompiles** (`7.89 GiB` VRAM, `4.9 GiB` WSL2 RAM).
   - The patterns battle-tested here became the **High-ROI Optimization Checklist** built into [`SKILL.md`](./SKILL.md).
 * **Key Optimizations**:
   - **Host CPU / DataLoader Contention**: Pinned main/CUDA/autograd threads to dedicated cores (`0..3`, `nice 0`) and confined workers to `4..N` (`nice 15`, `torch.set_num_threads(1)`); moved per-sample CPU augmentations + `float32` normalization to sync-free vectorized GPU ops (`uint8` H2D, `4×` less IPC, pinned RAM, and H2D bandwidth); bounded `prefetch_factor` inversely with microbatch size; kept RSS flat with `lru_max_open` + periodic `--worker-recycle-steps`.
@@ -69,6 +81,9 @@ flowchart LR
 ### Case Study 2: TurboKingfisher (`Qwen4-bc250`) — 70 tok/s Qwen4-35B-A3B Serving on a 16 GB AMD BC-250
 * **Environment**: AMD BC-250 (`gfx1013` RDNA2, 40 CU @ 1000 MHz / 700 mV, **16 GB unified GDDR6**, PCIe 2.0 x2 NVMe `797.5 MB/s`), serving `Qwen4-35B-A3B-Heretic-SMX3_XL` (`28.8 GB` GGUF: 30 DeltaNet + 10 Full Attention + 20B N-gram PLE).
 * **Hard Constraints**: `GTT ≤ 12.25 GiB`, `MemAvailable ≥ 1.25 GiB`, `VRAM ≤ 0.48 GiB`, and **100% token & logprob parity** against v1.
+* **Model Setup**:
+  - **Phase 1 (Architecture Design & v1 Baseline)**: Antigravity (Gemini frontier reasoning) orchestrator + stateless Gemini Goldfish reviewers (`egm-design`, `egm-codebase-details`, `egm-implementation-readiness`, `egm-zoom-out` — 4/4 CLEAN) + local worker implementation.
+  - **Phase 2 (24-Wave Vulkan Shader & Engine Optimization, ~50 hours)**: Claude Code orchestrator & implementation + stateless Goldfish code/design/live-log audit subagents per wave.
 * **How Online EGM Was Applied**:
   - Iterated across **24 waves (~50 hours)** on a `llama.cpp` fork (`+14,841 / -1,663` lines across 117 files, including **43 custom/modified Vulkan GLSL shaders**).
   - Every promoted release passed **pre-deployment Goldfish code + design audits → 5-gate verification (`parity`, `perf`, `ctx-stress`, `quality42`, `reuse`) → atomic release symlink swap (`releases/current`) → live-log Goldfish re-audit**.

@@ -53,10 +53,22 @@ flowchart LR
 ## 실전 적용 사례 (Battle-Tested Case Studies)
 
 ### 사례 1. RealityView4DGS — 100k-Step 4D Gaussian Splatting 무중단 온라인 학습 최적화
-* **환경**: 단일 16 GB WDDM GPU (Windows/WSL2), 60시간+ 무인 100k-step 다단계(Phase A→B→C→D) 학습, 대용량 무손실 멀티뷰 이미지 디코딩.
-* **초기 병목**: 16 GB WDDM VRAM 상한 + CPU DataLoader/이미지 디코딩 경합 + 9p/디스크 I/O 병목 (Stage 1 v2.1 Gate 2 기준선 `2.165 s/step`, Phase A `6.84 GiB` / Phase B `7.37 GiB` VRAM).
+* **환경**: 단일 RTX 5080 16 GB WDDM GPU (Windows/WSL2), 100k-step 다단계(Phase A→B→C→D) 학습, 대용량 무손실 멀티뷰 FFV1/이미지 디코딩.
+* **초기 병목**: 16 GB WDDM VRAM 상한 + CPU DataLoader/FFV1 디코딩 경합 + 디스크 I/O 병목 (초기 Phase A `19.83 s/step` / Phase B `17.62 s/step` → 100k 기준 **약 510시간 / ~21일** 소요 예상; 1차 최적화 Wave 1.5–2.2의 `~4.1–4.3 s/step`에서도 **약 110시간 / ~4.6일** 소요).
+* **모델 구성**:
+  - **오케스트레이터 (Orchestrator)**: Antigravity (Gemini 프론티어 추론 모델)
+  - **구현 워커 (Worker)**: 로컬 Codex 워커 (`codex-worker`)
+  - **무상태 금붕어 감사 (Goldfish Reviewers)**: Gemini 고추론 서브에이전트 (`egm-codebase-details`, `egm-design`, `egm-inventive-catalyst`)
+
+| 단계 / 지표 (RTX 5080 16 GB WDDM) | 초기 기준선 | 중간 (Wave 1.5–2.2) | 최종 (Wave 3–4 온라인 캐싱) | 단축 배수 |
+|---|---:|---:|---:|---:|
+| 사전 데이터셋 추출 | 약 51시간 | — | **4시간 37분** | **~11×** |
+| Phase B 스텝 시간 (DINOv3 언프리즈) | `17.62 s/step` | `4.26 s/step` | **`1.62 s/step`** (`t_wait = 0.8 ms`) | **10.9×** |
+| Phase C 스텝 시간 (정상 상태) | `19.83 s/step` | `4.1–4.3 s/step` | **`1.40 s/step`** (`t_wait = 1.0 ms`) | **14.2×** |
+| 100k 스텝 예상 벽시계 시간 | **약 510시간 (~21일)** | 약 110시간 (~4.6일) | **약 42–45시간 (~1.8일)** | **~11–12× (약 19일 단축)** |
+
 * **온라인 적용 방식**:
-  - 본학습을 중단하지 않고 로컬 구현·Goldfish 감사를 돌린 뒤, 모든 고부하 Phase를 `/tmp` 컴파일 스모크 게이트로 검증하고 체크포인트 백업(`<ckpt>.pre-waveN-stepXXXX.pt`) 후 자연 체크포인트 경계에서 **0-step 손실 핫스왑** 반복.
+  - 본학습을 중단하지 않고 로컬 구현·Goldfish 감사를 돌린 뒤, 모든 고부하 Phase를 `/tmp` 컴파일 스모크 게이트로 검증하고 체크포인트 백업(`<ckpt>.pre-waveN-stepXXXX.pt`) 후 자연 체크포인트 경계에서 **0-step 손실 핫스왑** 및 **재컴파일 0건** 유지 (`7.89 GiB` VRAM, `4.9 GiB` WSL2 RAM).
   - 이 과정에서 검증된 패턴들이 현재 [`SKILL.md`](./SKILL.md)의 **High-ROI Optimization Checklist** 원형이 되었습니다.
 * **적용된 주요 최적화**:
   - **CPU/DataLoader 경합 해소**: 메인/CUDA/autograd 스레드 코어 피닝(`0..3`, `nice 0`) 및 워커 격리(`4..N`, `nice 15`, `torch.set_num_threads(1)`), CPU 증강·`float32` 정규화를 동기화 없는 GPU 벡터 연산으로 이동해 `uint8` H2D 전송(`4×` IPC/핀닝 RAM/대역폭 절감), `prefetch_factor` 마이크로배치 반비례 제한, `lru_max_open` + `--worker-recycle-steps`로 RSS 평탄화.
@@ -68,6 +80,9 @@ flowchart LR
 ### 사례 2. TurboKingfisher (`Qwen4-bc250`) — 16 GB AMD BC-250에서 Qwen4-35B-A3B 70 tok/s 서빙 엔진
 * **환경**: AMD BC-250 (`gfx1013` RDNA2, 40 CU @ 1000 MHz / 700 mV, **16 GB 통합 GDDR6**, PCIe 2.0 x2 NVMe `797.5 MB/s`), `Qwen4-35B-A3B-Heretic-SMX3_XL` (`28.8 GB` GGUF: 30 DeltaNet + 10 Full Attn + 20B N-gram PLE).
 * **제약**: `GTT ≤ 12.25 GiB`, `MemAvailable ≥ 1.25 GiB`, `VRAM ≤ 0.48 GiB`, **출력 토큰·logprob v1과 100% 비트 동일성 유지**.
+* **모델 구성**:
+  - **Phase 1 (아키텍처 설계 & v1 기준선)**: Antigravity (Gemini 프론티어 추론 모델) 오케스트레이터 + 무상태 Gemini 금붕어 리뷰어 4종 (`egm-design`, `egm-codebase-details`, `egm-implementation-readiness`, `egm-zoom-out` — 4/4 CLEAN) + 로컬 워커 구현.
+  - **Phase 2 (24개 웨이브 Vulkan 셰이더·엔진 최적화, 약 50시간)**: Claude Code 오케스트레이터 & 구현 + 웨이브별 무상태 금붕어 코드/설계/실로그 감사 서브에이전트.
 * **온라인 적용 방식**:
   - 약 50시간, **24개 웨이브**에 걸쳐 `llama.cpp` 포크(`+14,841 / -1,663줄`, 117개 파일, **Vulkan GLSL 셰이더 43개**)를 반복 최적화.
   - 매 웨이브마다 **배포 전 코드·설계 Goldfish 감사 → 게이트 5종(`parity`, `perf`, `ctx-stress`, `quality42`, `reuse`) → 원자적 릴리스 심볼릭 링크 스왑(`releases/current`) → 상용 실로그 재감사** 수행.
